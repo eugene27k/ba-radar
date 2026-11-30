@@ -49,6 +49,9 @@ Both are in `config/sources.yaml` with `active: false` and a comment explaining 
 they are switched on by flipping one flag when Stage 3 lands rather than being
 rediscovered later.
 
+*Superseded for Anthropic Engineering by D-34:* the blog moved under `/research/` and
+is collected from the sitemap; the html_diff record is gone.
+
 ---
 
 ## D-03 — `RunStatus.RUNNING` is a fourth status
@@ -524,3 +527,61 @@ all five — they cost a few bytes and outlive the prose on purpose (D-05).
 `llm.pricing` maps a model id to USD per million input/output tokens; the run's
 `info` log line multiplies it by the measured usage. Prices change and models get
 added, so this is config, not code. A model without a row reports `n/a`.
+
+---
+
+## D-34 — Anthropic's own publications come from its sitemap, not `html_diff`
+
+**Status:** addition — supersedes D-02 for Anthropic Engineering
+**Source:** maintainer request, 2026-11-30: collect every Anthropic update, news included
+
+Checked live on 2026-11-30:
+
+- **anthropic.com still has no feed** (`/rss.xml`, `/news/rss.xml`, `/feed.xml`,
+  `/engineering/rss.xml` all 404). It does have a complete `sitemap.xml`, which
+  `robots.txt` points to and allows: 282 `/news/` and 217 `/research/` posts, with a
+  real `lastmod` per URL.
+- **The Engineering blog moved.** Every `/engineering/<post>` now redirects to
+  `/research/<post>`; the sitemap has no `/engineering/` URLs. `/research/` mixes
+  engineering posts with research papers, and the relevance score sorts them.
+- **The Claude blog has a feed** (`claude.com/resources/articles/rss.xml`, 50 entries,
+  about 15 in the last fortnight) whose entries carry no summary at all.
+- **Article pages carry clean metadata**: `og:title`, `og:description`,
+  `article:published_time`, schema.org JSON-LD, and the text inside one `<article>`.
+
+Decision:
+
+1. **A `sitemap` method** (`url` + `path`), not `html_diff`. A diff of a listing page's
+   text says "something on /news changed"; it yields no per-post URL, title or date.
+2. **New = a URL appearing for the first time**, tracked as hashed paths in the
+   method-private cursor. `lastmod` is not a novelty signal: of the 52 `/news/` URLs
+   whose `lastmod` moved in the 30 days to 2026-11-30, 3 were posts published in that
+   window and 49 were older posts (`/research/`: 72, of which 12 new). With no usable
+   cursor (first run, reset, `path` changed) the run takes a baseline: everything
+   listed counts as seen except pages changed inside the run's window.
+3. **Direct children only** (`/news/<slug>`), which excludes the section page and
+   sub-indexes such as `/research/team/<name>` without a per-source exclude list.
+4. **One page read per new URL**, for title, description and opening paragraphs, at
+   most `max_items_per_source` per run. A failed or deferred page stays unseen and is
+   tried on the next run.
+5. **A page dated more than 30 days ago is skipped**, whatever its URL: a site
+   restructure (the `/engineering/` move) or a re-listed archive page would otherwise
+   arrive as a flood of "new" posts. Posts re-published under a new URL inside the
+   window are caught by the 14-day title dedup.
+6. **The item's date is the sitemap `lastmod`.** For a URL first seen today that is when
+   it went live. The page's `datePublished` is used only for the 30-day check: on one
+   page it read 2026-10-06 while the page displayed Oct 27, 2026.
+7. **`excerpt_from_page` for `rss`**: when an entry has no summary, its page supplies
+   one. The Claude blog is the first user; without it the verdict on a launch such as
+   "Introducing Claude Ship" would be written from the title.
+8. `anthropic-engineering` (inactive `html_diff`) is removed; `anthropic-research`
+   covers it. `html_diff` stays in Stage 3 for single pages that grow in place, such as
+   the API and Claude apps release notes, which have no feed either.
+
+Rejected: third-party RSS mirrors of anthropic.com (another party's uptime and parsing,
+for a site that publishes a sitemap); `lastmod`-based novelty (above); conditional
+requests for the sitemap (a 304 would hide URLs deferred by the per-run limit).
+
+Not added: `anthropics/claude-agent-sdk-python` releases. Every release body is a
+`pip install` line, and its changelog is mostly "Updated bundled Claude CLI", which
+`claude-code-releases` already carries in full.

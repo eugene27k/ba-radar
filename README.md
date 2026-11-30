@@ -181,7 +181,7 @@ Edit `config/sources.yaml`. No code change and no redeploy; the next run picks i
 ```yaml
 - id: my-source          # unique; a duplicate keeps the first record and logs an error
   name: My Source        # shown as the group heading in the digest
-  method: rss            # rss | github_releases | github_commits_path | html_diff | hn_algolia
+  method: rss            # rss | github_releases | sitemap | hn_algolia | github_commits_path | html_diff
   url: https://example.com/feed
   category: practitioner # vendor|practitioner|newsletter|research|community|ba_source|regional
   indicator: leading     # leading | lagging | mixed
@@ -196,6 +196,7 @@ Required fields depend on the method:
 | `rss` | `url` | ✅ Increment 1 |
 | `github_releases` | `repo` | ✅ Increment 1 |
 | `hn_algolia` | `query`, `min_points` | ✅ Increment 1 |
+| `sitemap` | `url`, `path` | ✅ |
 | `github_commits_path` | `repo`, `path` | Stage 3 |
 | `html_diff` | `url`, `selector` | Stage 3 |
 
@@ -206,6 +207,16 @@ loads and the run proceeds.
 — `"a OR b"` matches the literal word "OR" and returns nothing — so each term is issued
 as its own search and the results are merged. Use quoted phrases; bare terms match
 loosely. See [DECISIONS.md](DECISIONS.md) D-01.
+
+**`sitemap` note:** for sites with no feed. `url` is the sitemap, `path` the section
+(`/news/`); its direct children are the posts. A post is new when its URL first
+appears, not when `lastmod` changes — edits to old posts move `lastmod` far more often
+than new posts arrive. Each new URL costs one page read for its title, description and
+opening paragraphs. The first run only records what is already listed, apart from
+pages changed inside the usual look-back window. See [DECISIONS.md](DECISIONS.md) D-34.
+
+**`excerpt_from_page`** (rss only, optional): when a feed entry has no summary, read
+the entry's page for one. Without it the model judges such an item by its title alone.
 
 ---
 

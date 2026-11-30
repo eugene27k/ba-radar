@@ -19,6 +19,7 @@ class SourceMethod(StrEnum):
     GITHUB_COMMITS_PATH = "github_commits_path"
     HTML_DIFF = "html_diff"
     HN_ALGOLIA = "hn_algolia"
+    SITEMAP = "sitemap"
 
 
 class Category(StrEnum):
@@ -90,6 +91,7 @@ METHOD_REQUIRED_FIELDS: dict[SourceMethod, tuple[str, ...]] = {
     SourceMethod.GITHUB_COMMITS_PATH: ("repo", "path"),
     SourceMethod.HTML_DIFF: ("url", "selector"),
     SourceMethod.HN_ALGOLIA: ("query", "min_points"),
+    SourceMethod.SITEMAP: ("url", "path"),
 }
 
 UNIVERSAL_REQUIRED_FIELDS: tuple[str, ...] = (
@@ -119,6 +121,8 @@ class Source(BaseModel):
     # Method-specific. Presence is enforced by `_check_method_fields` below.
     url: str | None = None
     repo: str | None = None
+    # github_commits_path: a path inside `repo`. sitemap: the URL path whose direct
+    # children are collected, e.g. "/news/" (DECISIONS.md D-34).
     path: str | None = None
     selector: str | None = None
     ignore_selectors: list[str] = Field(default_factory=list)
@@ -127,6 +131,9 @@ class Source(BaseModel):
     # results. See DECISIONS.md D-09.
     query: str | list[str] | None = None
     min_points: int | None = None
+    # rss only: when an entry carries no summary, read the linked page for one, so the
+    # model is not left judging an item by its title (DECISIONS.md D-34).
+    excerpt_from_page: bool = False
 
     @property
     def queries(self) -> list[str]:
@@ -145,6 +152,8 @@ class Source(BaseModel):
         ]
         if missing:
             raise ValueError(f"method '{self.method}' requires {', '.join(missing)}")
+        if self.excerpt_from_page and self.method != SourceMethod.RSS:
+            raise ValueError("excerpt_from_page applies to rss sources only")
         return self
 
 

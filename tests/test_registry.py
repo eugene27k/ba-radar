@@ -91,6 +91,57 @@ def test_per_method_required_fields(tmp_path: Path) -> None:
     assert any("releases-without-repo" in e and "repo" in e for e in result.errors)
 
 
+def test_sitemap_needs_a_path_and_excerpt_from_page_is_rss_only(tmp_path: Path) -> None:
+    """DECISIONS.md D-34."""
+    text = """
+- id: news
+  name: News
+  method: sitemap
+  url: https://example.com/sitemap.xml
+  path: /news/
+  category: vendor
+  indicator: leading
+  weight: 9
+  active: true
+
+- id: sitemap-without-path
+  name: No Path
+  method: sitemap
+  url: https://example.com/sitemap.xml
+  category: vendor
+  indicator: leading
+  weight: 9
+  active: true
+
+- id: blog
+  name: Blog
+  method: rss
+  url: https://example.com/feed
+  excerpt_from_page: true
+  category: vendor
+  indicator: leading
+  weight: 9
+  active: true
+
+- id: releases-with-page-excerpts
+  name: Releases
+  method: github_releases
+  repo: acme/tool
+  excerpt_from_page: true
+  category: vendor
+  indicator: leading
+  weight: 5
+  active: true
+"""
+    result = load_registry(write(tmp_path, text))
+
+    assert [s.id for s in result.sources] == ["news", "blog"]
+    assert any("sitemap-without-path" in e and "path" in e for e in result.errors)
+    assert any(
+        "releases-with-page-excerpts" in e and "rss sources only" in e for e in result.errors
+    )
+
+
 def test_duplicate_id_keeps_the_first(tmp_path: Path) -> None:
     """req. 4.1.5 — first record wins, and the collision is logged."""
     text = (
