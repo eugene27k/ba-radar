@@ -322,3 +322,93 @@ async def test_redirect_resolution_follows_a_shortener() -> None:
         resolved = await fetcher.resolve_redirect("https://t.co/abc", 5.0, 3)
 
     assert resolved == "https://example.com/real"
+
+
+SUMMARYLESS_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Example articles</title>
+<item><title>Introducing Example Ship</title><link>https://example.com/articles/ship</link>
+<pubDate>Mon, 03 Aug 2026 09:00:00 GMT</pubDate></item>
+<item><title>Has its own summary</title><link>https://example.com/articles/summary</link>
+<pubDate>Mon, 03 Aug 2026 08:00:00 GMT</pubDate>
+<description>The feed already says what this is about.</description></item>
+<item><title>Older than the window</title><link>https://example.com/articles/old</link>
+<pubDate>Mon, 20 Jul 2026 08:00:00 GMT</pubDate></item>
+</channel></rss>"""
+
+SHIP_PAGE = (
+    '<html><head><meta property="og:description" content="Ship turns a spec into a release.">'
+    "</head><body><article><p>Example Ship takes a reviewed specification and carries it "
+    "through to a deployed release.</p></article></body></html>"
+)
+
+
+@respx.mock
+async def test_rss_excerpt_from_page_fills_only_entries_without_a_summary() -> None:
+    """DECISIONS.md D-34 — a title-only feed would leave the model judging by title."""
+    respx.get("https://example.com/feed").mock(
+        return_value=httpx.Response(200, text=SUMMARYLESS_FEED)
+    )
+    ship = respx.get("https://example.com/articles/ship").mock(
+        return_value=httpx.Response(200, text=SHIP_PAGE)
+    )
+    summary = respx.get("https://example.com/articles/summary").mock(
+        return_value=httpx.Response(200, text=SHIP_PAGE)
+    )
+    old = respx.get("https://example.com/articles/old").mock(
+        return_value=httpx.Response(200, text=SHIP_PAGE)
+    )
+
+    async with HttpFetcher(CFG.collection) as fetcher:
+        result = await RssCollector().fetch(
+            make_source("blog", excerpt_from_page=True),
+            SourceState(source_id="blog"),
+            context(fetcher, NOW - timedelta(days=2)),
+        )
+
+    excerpts = {item.title: item.excerpt for item in result.items}
+    assert excerpts["Introducing Example Ship"].startswith("Ship turns a spec into a release.")
+    assert "deployed release" in excerpts["Introducing Example Ship"]
+    assert excerpts["Has its own summary"] == "The feed already says what this is about."
+    assert "Older than the window" not in excerpts
+    assert ship.call_count == 1
+    assert summary.call_count == 0 and old.call_count == 0
+    assert result.warnings == []
+
+
+@respx.mock
+async def test_rss_excerpt_from_page_keeps_the_item_when_the_page_cannot_be_read() -> None:
+    respx.get("https://example.com/feed").mock(
+        return_value=httpx.Response(200, text=SUMMARYLESS_FEED)
+    )
+    respx.get("https://example.com/articles/ship").mock(return_value=httpx.Response(404))
+
+    async with HttpFetcher(CFG.collection) as fetcher:
+        result = await RssCollector().fetch(
+            make_source("blog", excerpt_from_page=True),
+            SourceState(source_id="blog"),
+            context(fetcher, NOW - timedelta(days=2)),
+        )
+
+    ship = next(item for item in result.items if item.title == "Introducing Example Ship")
+    assert ship.excerpt == ""
+    assert any("judged by their title" in w and "HTTP 404" in w for w in result.warnings)
+
+
+@respx.mock
+async def test_rss_without_the_option_never_reads_pages() -> None:
+    respx.get("https://example.com/feed").mock(
+        return_value=httpx.Response(200, text=SUMMARYLESS_FEED)
+    )
+    page = respx.get("https://example.com/articles/ship").mock(
+        return_value=httpx.Response(200, text=SHIP_PAGE)
+    )
+
+    async with HttpFetcher(CFG.collection) as fetcher:
+        result = await RssCollector().fetch(
+            make_source("blog"),
+            SourceState(source_id="blog"),
+            context(fetcher, NOW - timedelta(days=2)),
+        )
+
+    assert page.call_count == 0
+    assert next(i for i in result.items if i.title == "Introducing Example Ship").excerpt == ""

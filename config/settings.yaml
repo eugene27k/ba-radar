@@ -27,6 +27,9 @@ collection:
   user_agent: "ba-radar/0.1 (+https://github.com/eugene27k/ba-radar)"
   host_min_interval_seconds:
     hn.algolia.com: 0.5
+    # Sitemap and excerpt_from_page sources read one article page per new item.
+    www.anthropic.com: 0.5
+    claude.com: 0.5
 
 normalize:
   excerpt_max_chars: 2000

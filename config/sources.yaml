@@ -10,16 +10,21 @@
 #   github_commits_path  -> repo, path
 #   html_diff            -> url, selector
 #   hn_algolia           -> query, min_points
+#   sitemap              -> url, path   (path: the section, e.g. /news/; see DECISIONS.md D-34)
+#
+# Optional, rss only: `excerpt_from_page: true` reads an entry's page for a summary
+# when the feed carries none, so the model does not judge the item by its title alone.
 #
 # category:  vendor | practitioner | newsletter | research | community | ba_source | regional
 # indicator: leading | lagging | mixed
 # weight:    integer 1..10
 #
-# Increment 1 implements rss, github_releases and hn_algolia. Sources needing
-# html_diff or github_commits_path are present but inactive, with a note; they are
-# switched on in Stage 3.
+# Implemented: rss, github_releases, hn_algolia and sitemap. Sources needing html_diff
+# or github_commits_path are present but inactive, with a note; they are switched on
+# in Stage 3.
 #
-# Every URL and repo below was verified to resolve on 2026-08-03.
+# Every URL and repo below was verified to resolve on 2026-08-03; the Claude Blog and
+# the two anthropic.com sources were added and verified on 2026-11-30.
 
 # ---------------------------------------------------------------------------
 # rss
@@ -68,6 +73,19 @@
   category: newsletter
   indicator: mixed
   weight: 7
+  active: true
+
+# Claude's product blog: launches, feature guides and customer stories. Its feed gives
+# a title, link and date per entry and no summary at all (0 of 50 entries on
+# 2026-11-30), so each new entry's page is read for one.
+- id: claude-blog
+  name: Claude Blog
+  method: rss
+  url: https://claude.com/resources/articles/rss.xml
+  excerpt_from_page: true
+  category: vendor
+  indicator: leading
+  weight: 9
   active: true
 
 # ---------------------------------------------------------------------------
@@ -153,22 +171,38 @@
   active: true
 
 # ---------------------------------------------------------------------------
-# Stage 3 — inactive until html_diff / github_commits_path ship
+# sitemap
 # ---------------------------------------------------------------------------
 
-# Anthropic Engineering publishes no RSS/Atom feed (verified 2026-08-03: /rss.xml,
-# /news/rss.xml, /feed.xml and /engineering/rss.xml all 404), and the site is not a
-# public repo, so html_diff is the only option. Selector needs confirming against the
-# live page markup when Stage 3 starts.
-- id: anthropic-engineering
-  name: Anthropic Engineering
-  method: html_diff
-  url: https://www.anthropic.com/engineering
-  selector: "main"
+# anthropic.com still publishes no RSS/Atom feed (re-verified 2026-11-30: /rss.xml,
+# /news/rss.xml, /feed.xml and /engineering/rss.xml all 404), but its sitemap lists
+# every post and robots.txt points at it. Both sources read the same sitemap.
+- id: anthropic-news
+  name: Anthropic News
+  method: sitemap
+  url: https://www.anthropic.com/sitemap.xml
+  path: /news/
+  category: vendor
+  indicator: leading
+  weight: 9
+  active: true
+
+# The Engineering blog now lives here: every /engineering/<post> redirects to
+# /research/<post>, and the sitemap has no /engineering/ URLs at all. This replaces
+# the inactive html_diff source `anthropic-engineering` (DECISIONS.md D-34).
+- id: anthropic-research
+  name: Anthropic Research
+  method: sitemap
+  url: https://www.anthropic.com/sitemap.xml
+  path: /research/
   category: vendor
   indicator: leading
   weight: 10
-  active: false
+  active: true
+
+# ---------------------------------------------------------------------------
+# Stage 3 — inactive until html_diff / github_commits_path ship
+# ---------------------------------------------------------------------------
 
 # 12-factor-agents publishes no GitHub releases at all (verified 2026-08-03: the
 # releases endpoint returns an empty array), so github_releases would silently yield

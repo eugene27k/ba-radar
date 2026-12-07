@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
 
 from ba_radar.collectors.base import FetchContext, FetchResult, register
+from ba_radar.collectors.http import SourceUnavailable
+from ba_radar.collectors.page import fetch_page
 from ba_radar.models import RawItem, Source, SourceMethod, SourceState
 from ba_radar.normalize import strip_html, truncate_excerpt
 
@@ -103,8 +106,45 @@ class RssCollector:
         if undated:
             warnings.append(f"{undated} entr(y/ies) had no date; treated as new")
 
+        if source.excerpt_from_page:
+            items, unread = await _excerpts_from_pages(items, ctx)
+            if unread:
+                warnings.append(
+                    f"{len(unread)} page(s) not read for an excerpt; those items are "
+                    f"judged by their title (first: {unread[0]})"
+                )
+
         new_state = new_state.model_copy(update={"last_seen_at": newest})
         return FetchResult(items=items, state=new_state, warnings=warnings)
+
+
+async def _excerpts_from_pages(
+    items: list[RawItem], ctx: FetchContext
+) -> tuple[list[RawItem], list[str]]:
+    """Fill in, from the linked page, the excerpt of each item the feed gave no summary:
+    the page's description and opening paragraphs (`excerpt_from_page`, D-34).
+
+    A page that cannot be read costs only its excerpt: the item is kept and scored by
+    its title, as it would have been without the option.
+    """
+    filled: list[RawItem] = []
+    unread: list[str] = []
+    for item in items:
+        if item.excerpt:
+            filled.append(item)
+            continue
+        if time.monotonic() >= ctx.deadline:
+            unread.append(f"source deadline reached before {item.url}")
+            filled.append(item)
+            continue
+        try:
+            page = await fetch_page(item.url, ctx)
+        except SourceUnavailable as exc:
+            unread.append(str(exc))
+            filled.append(item)
+            continue
+        filled.append(item.model_copy(update={"excerpt": page.excerpt()}))
+    return filled, unread
 
 
 register(RssCollector())

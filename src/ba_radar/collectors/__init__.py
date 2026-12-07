@@ -5,7 +5,7 @@ Importing this package registers every collector. `html_diff` and
 until then, and `get_collector` returning None is handled as a logged skip.
 """
 
-from ba_radar.collectors import github_releases, hn_algolia, rss  # noqa: F401
+from ba_radar.collectors import github_releases, hn_algolia, rss, sitemap  # noqa: F401
 from ba_radar.collectors.base import (
     Collector,
     FetchContext,
