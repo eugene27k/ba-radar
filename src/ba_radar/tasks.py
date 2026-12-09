@@ -32,6 +32,7 @@ from ba_radar.models import (
 from ba_radar.normalize import canonical_url, item_id, title_key
 from ba_radar.registry import load_registry
 from ba_radar.render import DigestEntry, render_digest
+from ba_radar.schedule import GateJob, GateState
 from ba_radar.settings import Secrets, Settings, github_token
 from ba_radar.store import ItemRepo, RunRepo, SourceStateRepo, connect, transaction, vacuum
 from ba_radar.store.repo import to_utc
@@ -314,6 +315,40 @@ def _find_pending_batch(
         today - timedelta(days=resend_days), datetime.min.time(), tzinfo=tz
     )
     return next(iter(runs_repo.unconfirmed_since(RunKind.DIGEST, window_start)), None)
+
+
+def read_gate_state(settings: Settings, job: GateJob, *, now: datetime | None = None) -> GateState:
+    """What the state file says about `job` today: the input `schedule.evaluate_gate` needs.
+
+    Uses the same lookups as `prepare_digest` and `send_digest`, so the gate and the
+    commands it gates always agree on whether today's digest is done and which batch
+    is waiting to be resent.
+    """
+    now = to_utc(now or datetime.now(UTC))
+    tz = ZoneInfo(settings.schedule.timezone)
+    today = now.astimezone(tz).date()
+
+    conn = connect(settings.db_path)
+    try:
+        runs_repo = RunRepo(conn)
+
+        if job is GateJob.COLLECT:
+            collected = runs_repo.started_on_local_date(RunKind.COLLECT, today, tz)
+            if collected is None:
+                return GateState()
+            return GateState(done_at=collected.started_at, done_run_id=collected.id)
+
+        delivered = runs_repo.confirmed_on_local_date(RunKind.DIGEST, today, tz)
+        if delivered is not None:
+            return GateState(done_at=delivered.telegram_confirmed_at, done_run_id=delivered.id)
+
+        pending = _find_pending_batch(runs_repo, today, tz, settings.digest.pending_resend_days)
+        if pending is not None and pending.status == RunStatus.FAILED:
+            # `send_digest` stamps `finished_at` with the time of each failed attempt.
+            return GateState(send_failed_at=pending.finished_at)
+        return GateState()
+    finally:
+        conn.close()
 
 
 def _source_index(settings: Settings) -> dict[str, Source]:

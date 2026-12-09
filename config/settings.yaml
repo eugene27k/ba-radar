@@ -3,11 +3,13 @@
 
 schedule:
   timezone: Europe/Kyiv
-  # Target hours are not configured here. They live in .github/workflows/*.yml, next
-  # to the cron lines that must agree with them — a value here would silently drift.
-  # How far past the target hour a delayed GitHub Actions run is still allowed to
-  # deliver. 59 => anything within the 08:xx Kyiv hour proceeds (answers doc Q22).
-  gate_tolerance_minutes: 59
+  # GitHub starts scheduled runs hours late, so the workflows fire every hour and the
+  # gate acts on the first run at or after the target hour — 08:00, set by `--hour`
+  # in each workflow's gate step, not here. See README "How scheduling works" and
+  # DECISIONS.md D-35.
+  # After a failed Telegram send, later runs wait this long before retrying the same
+  # batch: an outage then costs a few failure emails a day, not one an hour.
+  send_retry_minutes: 180
 
 collection:
   concurrency: 10
