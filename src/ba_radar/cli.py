@@ -18,7 +18,7 @@ import typer
 
 from ba_radar import tasks
 from ba_radar.registry import load_registry
-from ba_radar.schedule import evaluate_gate
+from ba_radar.schedule import GateJob, evaluate_gate
 from ba_radar.settings import Secrets, Settings
 
 app = typer.Typer(
@@ -156,17 +156,21 @@ def run(
 
 @app.command("gate")
 def gate_cmd(
-    hour: Annotated[int, typer.Option("--hour", help="Target local hour, 0-23.")],
+    job: Annotated[
+        GateJob,
+        typer.Argument(help="digest: once per working day. collect: once per Saturday and Sunday."),
+    ],
+    hour: Annotated[int, typer.Option("--hour", min=0, max=23, help="Target local hour.")],
     settings: SettingsOption = None,
-    weekdays_only: Annotated[
-        bool,
-        typer.Option("--weekdays-only/--any-day", help="Skip Saturday and Sunday."),
-    ] = True,
     force: Annotated[
         bool, typer.Option("--force", help="Bypass the gate (manual dispatch).")
     ] = False,
 ) -> None:
-    """Decide whether this UTC-scheduled run is the right one for the local target hour.
+    """Decide whether this run should do today's digest or weekend collection.
+
+    The workflows fire hourly; the first run at or after the local target hour that
+    finds the job not yet done today proceeds, and every other run skips. Reads the
+    state file, so it must run after checkout.
 
     Writes `proceed=true|false` to $GITHUB_OUTPUT when running in Actions, and exits 0
     either way so a skipped run is not a failed run.
@@ -176,12 +180,14 @@ def gate_cmd(
     if force:
         decision_proceed, reason = True, "forced"
     else:
+        now = datetime.now(UTC)
         decision = evaluate_gate(
-            datetime.now(UTC),
+            now,
+            job=job,
             timezone=cfg.schedule.timezone,
             target_hour=hour,
-            tolerance_minutes=cfg.schedule.gate_tolerance_minutes,
-            weekdays_only=weekdays_only,
+            send_retry_minutes=cfg.schedule.send_retry_minutes,
+            state=tasks.read_gate_state(cfg, job, now=now),
         )
         decision_proceed, reason = decision.proceed, decision.reason
 

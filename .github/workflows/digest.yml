@@ -1,12 +1,21 @@
 name: Daily digest
 
-# GitHub Actions cron is UTC-only and Kyiv moves between UTC+2 and UTC+3, so both
-# candidate hours are scheduled and the `gate` step decides which one is actually
-# 08:00 local today. The other exits immediately without delivering.
+# Delivers the working-day digest once, as soon after 08:00 Kyiv as GitHub allows.
+#
+# GitHub starts scheduled runs late — every scheduled run here in Sep–Nov 2026 started
+# 3.7–10.4 hours after its cron time, and the delay drifts — so no fixed cron time can
+# promise 08:00. Instead this fires every hour and the `gate` step reads the state
+# file: on a working day the first run at or after 08:00 Kyiv delivers, and every
+# later run that day is a no-op. Until the digest is confirmed, each later run is
+# also the catch-up: a batch whose send failed is retried after a pause. See
+# DECISIONS.md D-35.
 on:
   schedule:
-    - cron: "0 5 * * 1-5"   # 08:00 Kyiv in summer (EEST, UTC+3)
-    - cron: "0 6 * * 1-5"   # 08:00 Kyiv in winter (EET,  UTC+2)
+    # Every hour of every day: with delays this long, Monday's first run after 08:00
+    # can be one scheduled on Sunday evening, so the gate decides by Kyiv time, not
+    # by the UTC day of the cron. :17 because GitHub names the top of the hour as
+    # its peak load; the weekend collection takes :47.
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -29,6 +38,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The branch tip when the job starts, not the commit the run was created
+          # for: a run that queued behind another must gate on the state that run
+          # committed, or it reads "not delivered yet" and fails at the commit step.
+          ref: ${{ github.ref }}
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -39,7 +53,7 @@ jobs:
 
       - name: Should this run deliver?
         id: gate
-        run: uv run ba-radar gate --hour 8 --weekdays-only ${{ inputs.force && '--force' || '' }}
+        run: uv run ba-radar gate digest --hour 8 ${{ inputs.force && '--force' || '' }}
 
       - name: Collect
         if: steps.gate.outputs.proceed == 'true'

@@ -277,6 +277,21 @@ class RunRepo:
         ).fetchone()
         return self._row_to_run(row) if row else None
 
+    def started_on_local_date(self, kind: RunKind, local_date: date, tz: ZoneInfo) -> Run | None:
+        """The latest run of `kind` started on the given local date, if any.
+
+        The weekend-collection gate keys "already collected today" on this, scoped by
+        local date for the same DST reason as `confirmed_on_local_date`.
+        """
+        start_local = datetime.combine(local_date, datetime.min.time(), tzinfo=tz)
+        end_local = start_local + timedelta(days=1)
+        row = self.conn.execute(
+            "SELECT * FROM runs WHERE kind = ? AND started_at >= ? AND started_at < ?"
+            " ORDER BY started_at DESC LIMIT 1",
+            (kind.value, _dump_dt(start_local), _dump_dt(end_local)),
+        ).fetchone()
+        return self._row_to_run(row) if row else None
+
     def unconfirmed_since(self, kind: RunKind, start: datetime) -> list[Run]:
         """Runs of `kind` started at or after `start` whose delivery was never confirmed.
 

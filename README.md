@@ -77,7 +77,7 @@ export TELEGRAM_BOT_TOKEN='123456789:AAF...' TELEGRAM_CHAT_ID='987654321'
 | `status` | Recent runs, with error counts and delivery confirmation |
 | `validate-sources` | Check `config/sources.yaml`; non-zero exit on any bad record |
 | `prune` | Apply the retention policy and vacuum the database |
-| `gate --hour N` | Decide whether a UTC-scheduled run is the right one for local hour N |
+| `gate digest\|collect --hour N` | Decide whether this run does today's digest or weekend collection — the first run at or after local hour N does |
 
 `prepare-digest` and `send-digest` are separate because the workflow commits state to
 git **between** them — see *Crash safety* below.
@@ -121,23 +121,39 @@ loosely. See [DECISIONS.md](DECISIONS.md) D-01.
 
 ## How scheduling works
 
-GitHub Actions cron is UTC-only, but Kyiv moves between UTC+2 and UTC+3. Each workflow
-schedules **both** candidate UTC hours and a gate step decides which one is 08:00 local
-today; the other exits immediately.
+GitHub Actions does not start scheduled runs on time. Every scheduled run of this
+repository in September–November 2026 started **3.7 to 10.4 hours** after its cron time
+(median 5.7 h), and the delay grew month by month. So the workflows do not aim at 08:00:
+they fire every hour, and a gate step decides from the Kyiv clock **and the state file**
+whether this run is the one that acts today.
 
-| Workflow | When | Does |
-|---|---|---|
-| `digest.yml` | Weekdays, 08:00 Kyiv | Collect, prepare, commit, send, commit |
-| `collect.yml` | Sat & Sun, 08:00 Kyiv | Collect and prune only |
-| `catchup.yml` | Weekdays, 11:00 Kyiv | Deliver anything the morning run missed |
-| `ci.yml` | Push and PR | Lint, types, tests, registry validation |
+| Workflow | Fires | Acts | Does |
+|---|---|---|---|
+| `digest.yml` | Hourly at :17 | Once per working day: the first run at or after 08:00 Kyiv | Collect, prepare, commit, send, commit |
+| `collect.yml` | Hourly at :47, Sat & Sun | Once per weekend day: the first run at or after 08:00 Kyiv | Collect and prune only |
+| `ci.yml` | Push and PR | Every time | Lint, types, tests, registry validation |
+
+Every other scheduled run stops at the gate. Kyiv moving between UTC+2 and UTC+3 no
+longer needs separate crons: the gate works in local time, and "today" is a Kyiv
+calendar day.
+
+**The promise is same-day delivery, not minute accuracy.** How late a single run starts
+does not matter, only that runs keep arriving — while they arrive about hourly, the
+digest lands between 08:00 and roughly 09:30 Kyiv. There is no cut-off: a run at 15:00
+still delivers if nothing has yet.
+
+**Every run after 08:00 is a catch-up until the digest is confirmed.** A batch that was
+prepared but never sent goes out on the next run; one whose send failed is retried once
+`schedule.send_retry_minutes` (default 180) have passed, so a Telegram outage costs a few
+failure emails a day rather than one an hour. See DECISIONS.md D-35.
 
 All state-writing workflows share one concurrency group, so they queue rather than race
-on the SQLite file.
+on the SQLite file, and each checks out the branch tip when its job starts, so a run
+that queued behind another gates on the state that run committed.
 
-**The promise is same-day delivery, not minute accuracy.** Scheduled runs are routinely
-5–30 minutes late and are occasionally dropped entirely. A run that starts within the
-08:xx hour still delivers; anything later is left to the 11:00 catch-up.
+To deliver by hand, run *Daily digest* from the Actions tab. Without `force` it behaves
+like a scheduled run; with `force` it skips the gate, which is still safe because
+`prepare-digest` and `send-digest` are idempotent.
 
 ---
 
@@ -152,12 +168,12 @@ collect → prepare-digest → commit → send-digest → commit
 
 If the job dies anywhere after `prepare`, the items are already marked delivered, so
 tomorrow's digest will not repeat them. The failure mode is a **missed** digest, which
-is visible and which `catchup.yml` repairs — never a **duplicate** one, which would
+is visible and which the next scheduled run repairs — never a **duplicate** one, which would
 violate the idempotency requirement and erode the daily ritual the product depends on.
 
 Both digest commands are idempotent: `prepare-digest` is a no-op once today's batch
 exists, and `send-digest` is a no-op once Telegram has confirmed. That is what makes it
-safe for the catch-up to run unconditionally.
+safe for any later run, scheduled or manual, to try again.
 
 An unconfirmed batch is not abandoned at midnight either: the next days' runs keep
 resending it for up to `digest.pending_resend_days` (default 3) local days — enough to

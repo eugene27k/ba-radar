@@ -293,3 +293,65 @@ The three state-writing workflows now set `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKE
 on their collect step. That token is rate-limited at 1,000 requests an hour per
 repository, and reading public releases needs no permission beyond it. D-14's warning
 is unchanged and now fires only locally, as intended.
+
+---
+
+## D-35 — Scheduled runs fire hourly; the gate acts once per local day
+
+**Status:** open — replaces the two-cron schedule behind answers doc Q21/Q22
+**Source:** answers doc Q21/Q22 (08:00 Kyiv, same-day delivery); README "How scheduling works"
+
+Numbered D-35 because D-18–D-34 are taken on the open Stage 2 and Anthropic-news
+branches.
+
+The schedule assumed GitHub starts scheduled runs 5–30 minutes late. Measured on
+2026-12-07 over every scheduled run since the repository was created — 211 runs, from
+2026-09-07 to 2026-11-07, each day's runs paired with that day's crons in order — the
+delay was **never under 3.7 hours**: median 5.7 h for the digest, 6.6 h for the
+catch-up, 10.4 h at worst, and the digest's monthly median grew from 4.9 h (September)
+to 6.2 h (October) and 7.9 h (November). Against a 59-minute tolerance every run was
+skipped and finished green — `gate: skip — local time 14:36 is 396 min past the 08:00
+target (tolerance 59 min)`. No scheduled digest was ever delivered; the only one was a
+manual run on 2026-09-07. Nothing delivered meant nothing committed, and after 60 days
+without a commit GitHub disabled all three scheduled workflows (`disabled_inactivity`;
+the last scheduled run was 2026-11-07).
+
+**Change:** stop aiming at a moment.
+
+- `digest.yml` fires every hour of every day (`17 * * * *`) and `collect.yml` every
+  hour of Saturday and Sunday UTC (`47 * * * 6,0`). How late any single run starts
+  stops mattering; only that runs keep arriving does. The digest cron is not limited
+  to weekdays because, with delays this long, a run scheduled on Sunday evening can be
+  Monday's first run after 08:00.
+- The gate reads the state file. `gate digest` proceeds at the first run on a working
+  day at or after 08:00 Kyiv unless today's digest is already confirmed; `gate
+  collect` proceeds at the first run on a weekend day at or after 08:00 unless a
+  collection already started that day. There is no upper bound: same-day delivery is
+  the promise (Q22), so a run at 15:00 delivers rather than skips.
+- `catchup.yml` is gone; every run after 08:00 is the catch-up until the digest is
+  confirmed. A batch whose send *failed* is retried only once
+  `schedule.send_retry_minutes` (180, the old 08:00 → 11:00 gap) have passed, so a
+  Telegram outage costs a few failure emails a day rather than one an hour. A batch
+  that was prepared but never attempted — the job died — is retried by the next run.
+  `gate_tolerance_minutes` is removed with the window it described.
+- The gate and the digest commands share their lookups (`confirmed_on_local_date`,
+  `_find_pending_batch`), so they cannot disagree about whether today is done or which
+  batch is pending.
+- The state-writing workflows check out the branch tip when the job starts
+  (`ref: ${{ github.ref }}`), not the commit the run was created for. Runs can now
+  queue behind each other in the concurrency group, and a queued run has to gate on
+  the state the run before it committed; on the older commit it would read "not
+  delivered yet", prepare again and fail at the commit step on a binary conflict.
+- Crons use :17 and :47 rather than :00 because GitHub's documentation names the start
+  of the hour as its peak load. Nothing here depends on that helping.
+
+**Inactivity:** no keepalive is added. The disablement followed from the gate skipping
+silently, not from a separate fault: every delivery, every failed send and every
+weekend collection now commits state, so the repository shows activity at least weekly
+while runs arrive. What remains — GitHub not starting the runs at all — cannot be
+detected or fixed from inside Actions. An external scheduler calling
+`workflow_dispatch` would cover that, and needs no code change: the gate treats a
+dispatched run like a scheduled one unless `force` is set.
+
+**Cost:** about 216 runs a week (168 digest, 48 weekend), all but about seven of them
+stopping at the gate. Actions minutes are free for public repositories.

@@ -21,11 +21,13 @@ DEFAULT_DB_PATH = REPO_ROOT / "state" / "ba_radar.sqlite"
 
 
 class ScheduleSettings(BaseModel):
-    # Target hours are deliberately NOT settings: they live in the workflow files,
-    # next to the cron lines that must agree with them. A configurable hour here
-    # would silently stop matching the cron and every gate would say "skip".
+    # Target hours are not settings: each workflow passes its own to the gate step
+    # (`gate digest --hour 8`), next to the job it gates. The crons fire hourly and
+    # no longer encode an hour at all (DECISIONS.md D-35).
     timezone: str = "Europe/Kyiv"
-    gate_tolerance_minutes: int = 59
+    # After a failed Telegram send, later runs wait this long before retrying the
+    # same batch, so an outage costs a few failure emails a day, not one an hour.
+    send_retry_minutes: int = 180
 
 
 class CollectionSettings(BaseModel):
